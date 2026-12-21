@@ -7,7 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from schemas import SearchOffersArgs, WeatherArgs, WebSearchArgs
+from schemas import SaveOfferArgs, SearchOffersArgs, WeatherArgs, WebSearchArgs
+from tools.memory_tool import save_offer
 from tools.tavily import search_offers, web_search
 from tools.weather import get_weather
 
@@ -22,17 +23,18 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     _schema("search_offers", "Recherche des offres d'emploi, missions ou stages.", SearchOffersArgs),
     _schema("web_search", "Recherche web générale.", WebSearchArgs),
     _schema("get_weather", "Météo actuelle et prévision courte.", WeatherArgs),
+    _schema("save_offer", "Enregistre une offre dans la short-list de la session.", SaveOfferArgs),
 ]
 
 ARG_MODELS: dict[str, type[BaseModel]] = {
     "search_offers": SearchOffersArgs,
     "web_search": WebSearchArgs,
     "get_weather": WeatherArgs,
+    "save_offer": SaveOfferArgs,
 }
 
 
 def execute_tool(session_id: str, name: str, raw_arguments: str) -> dict[str, Any]:
-    del session_id
     try:
         parsed = json.loads(raw_arguments or "{}")
         if not isinstance(parsed, dict):
@@ -55,6 +57,8 @@ def execute_tool(session_id: str, name: str, raw_arguments: str) -> dict[str, An
             return web_search(**data)
         if name == "get_weather":
             return get_weather(**data)
+        if name == "save_offer":
+            return save_offer(session_id, **data)
         return {"ok": False, "error": f"outil inconnu: {name}"}
     except Exception as exc:
         return {"ok": False, "error": f"échec outil {name}: {exc}"}

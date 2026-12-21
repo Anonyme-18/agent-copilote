@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     demo_offline: bool = False
     agent_max_steps: int = 6
     http_timeout_seconds: float = 12.0
+    sqlite_path: str = "data/copilote.db"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     @property

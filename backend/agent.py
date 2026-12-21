@@ -8,6 +8,7 @@ from typing import Any
 
 from config import settings
 from llm import get_client
+from memory import list_offers, load_history, save_history
 from schemas import ChatResponse, TraceItem
 from tools.registry import TOOL_SCHEMAS, execute_tool
 
@@ -16,11 +17,8 @@ SYSTEM_PROMPT = (
     "Utilise search_offers, web_search et get_weather. Réponds en français, en citant tes sources."
 )
 
-_HISTORY: dict[str, list[dict[str, Any]]] = {}
-
-
 def run_agent(session_id: str, user_message: str) -> ChatResponse:
-    history = _HISTORY.setdefault(session_id, [])
+    history = load_history(session_id)
     history.append({"role": "user", "content": user_message})
     trace: list[TraceItem] = []
     client = get_client()
@@ -38,7 +36,8 @@ def run_agent(session_id: str, user_message: str) -> ChatResponse:
         if not tool_calls:
             reply = message.content or ""
             history.append({"role": "assistant", "content": reply})
-            return ChatResponse(reply=reply, trace=trace)
+            save_history(session_id, history)
+            return ChatResponse(reply=reply, trace=trace, saved_offers=list_offers(session_id))
 
         history.append(
             {
@@ -77,7 +76,8 @@ def run_agent(session_id: str, user_message: str) -> ChatResponse:
 
     reply = "Plafond d'étapes atteint."
     history.append({"role": "assistant", "content": reply})
-    return ChatResponse(reply=reply, trace=trace)
+    save_history(session_id, history)
+    return ChatResponse(reply=reply, trace=trace, saved_offers=list_offers(session_id))
 
 
 def _parse_args(raw: str | None) -> dict[str, Any]:
