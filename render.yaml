@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: copilote-opportunites-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    envVars:
+      - key: DEMO_OFFLINE
+        value: "1"
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: AGENT_MAX_STEPS
+        value: "6"
+      - key: CORS_ORIGINS
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: WEATHER_API_KEY
+        sync: false
