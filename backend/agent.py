@@ -1,23 +1,88 @@
-"""Étape 0 — un appel LLM, sans outils."""
+"""Boucle tool-calling — étape 1."""
 
 from __future__ import annotations
 
+import json
+import time
+from typing import Any
+
+from config import settings
 from llm import get_client
-from schemas import ChatResponse
+from schemas import ChatResponse, TraceItem
+from tools.registry import TOOL_SCHEMAS, execute_tool
 
-SYSTEM = "Tu es un assistant. Réponds en français. Tu n'as aucun outil ni source externe."
+SYSTEM_PROMPT = (
+    "Tu es le Copilote Opportunités & Agenda. "
+    "Utilise search_offers, web_search et get_weather. Réponds en français, en citant tes sources."
+)
+
+_HISTORY: dict[str, list[dict[str, Any]]] = {}
 
 
-def run_plain_llm(session_id: str, user_message: str) -> ChatResponse:
+def run_agent(session_id: str, user_message: str) -> ChatResponse:
     history = _HISTORY.setdefault(session_id, [])
     history.append({"role": "user", "content": user_message})
-    completion = get_client().chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[{"role": "system", "content": SYSTEM}, *history],
-    )
-    reply = completion.choices[0].message.content or ""
+    trace: list[TraceItem] = []
+    client = get_client()
+
+    for _ in range(settings.agent_max_steps):
+        completion = client.chat.completions.create(
+            model=settings.openai_model,
+            messages=[{"role": "system", "content": SYSTEM_PROMPT}, *history],
+            tools=TOOL_SCHEMAS,
+            tool_choice="auto",
+            timeout=settings.http_timeout_seconds,
+        )
+        message = completion.choices[0].message
+        tool_calls = message.tool_calls or []
+        if not tool_calls:
+            reply = message.content or ""
+            history.append({"role": "assistant", "content": reply})
+            return ChatResponse(reply=reply, trace=trace)
+
+        history.append(
+            {
+                "role": "assistant",
+                "content": message.content or "",
+                "tool_calls": [
+                    {
+                        "id": call.id,
+                        "type": "function",
+                        "function": {"name": call.function.name, "arguments": call.function.arguments},
+                    }
+                    for call in tool_calls
+                ],
+            }
+        )
+        for call in tool_calls:
+            started = time.perf_counter()
+            result = execute_tool(session_id, call.function.name, call.function.arguments or "{}")
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            trace.append(
+                TraceItem(
+                    name=call.function.name,
+                    arguments=_parse_args(call.function.arguments),
+                    duration_ms=duration_ms,
+                    status="error" if result.get("ok") is False else "ok",
+                    result=result,
+                )
+            )
+            history.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": json.dumps(result, ensure_ascii=False),
+                }
+            )
+
+    reply = "Plafond d'étapes atteint."
     history.append({"role": "assistant", "content": reply})
-    return ChatResponse(reply=reply)
+    return ChatResponse(reply=reply, trace=trace)
 
 
-_HISTORY: dict[str, list[dict[str, str]]] = {}
+def _parse_args(raw: str | None) -> dict[str, Any]:
+    try:
+        parsed = json.loads(raw or "{}")
+        return parsed if isinstance(parsed, dict) else {"value": parsed}
+    except json.JSONDecodeError:
+        return {"raw": raw}

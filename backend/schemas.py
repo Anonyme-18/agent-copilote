@@ -40,6 +40,20 @@ class ChatResponse(BaseModel):
     pending_approvals: list[PendingApproval] = Field(default_factory=list)
 
 
+class SearchOffersArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=400)
+    location: str = Field(default="", max_length=120)
+    remote_only: bool = False
+
+
+class WebSearchArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=400)
+
+
+class WeatherArgs(BaseModel):
+    city: str = Field(min_length=1, max_length=120)
+
+
 class HealthResponse(BaseModel):
     status: str
     mode: Literal["live", "offline"]

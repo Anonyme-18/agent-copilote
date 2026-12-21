@@ -9,7 +9,11 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_base_url: str | None = None
     openai_model: str = "gpt-4o-mini"
+    tavily_api_key: str = ""
+    weather_api_key: str = ""
     demo_offline: bool = False
+    agent_max_steps: int = 6
+    http_timeout_seconds: float = 12.0
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     @property
