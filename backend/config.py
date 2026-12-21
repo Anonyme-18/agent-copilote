@@ -1,0 +1,24 @@
+"""Configuration lue depuis l'environnement. Aucun secret n'est écrit en dur."""
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    openai_api_key: str = ""
+    openai_base_url: str | None = None
+    openai_model: str = "gpt-4o-mini"
+    demo_offline: bool = False
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+
+    @property
+    def mode(self) -> str:
+        return "offline" if self.demo_offline else "live"
+
+
+settings = Settings()

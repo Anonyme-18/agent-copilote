@@ -1,0 +1,35 @@
+# Secrets
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env
+frontend/.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+backend/.venv/
+.pytest_cache/
+.mypy_cache/
+backend/data/*.db
+backend/data/*.db-journal
+
+# Node
+frontend/node_modules/
+frontend/node_modules.broken/
+frontend/.next/
+frontend/out/
+frontend/.turbo/
+frontend/AGENTS.md
+frontend/CLAUDE.md
+npm-debug.log*
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
