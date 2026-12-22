@@ -1,19 +1,15 @@
-"""Client LLM : OpenAI réel, ou planificateur local si DEMO_OFFLINE sans clé."""
+"""Client LLM : OpenAI réel, ou planificateur local étape 1 (recherche & météo)."""
 
 from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from openai import OpenAI
 
 from config import settings
-
-TZ = ZoneInfo("Africa/Porto-Novo")
 
 
 def get_client() -> Any:
@@ -35,24 +31,10 @@ class OfflineClient:
 class OfflineCompletions:
     def create(self, **kwargs: Any) -> Any:
         messages: list[dict[str, Any]] = kwargs.get("messages") or []
-        tools = kwargs.get("tools")
-        if not tools:
-            text = _plain_reply(messages)
-            return _completion(content=text, tool_calls=None)
-
         plan = _plan(messages)
         if plan["type"] == "tools":
             return _completion(content="", tool_calls=plan["calls"])
         return _completion(content=plan["text"], tool_calls=None)
-
-
-def _plain_reply(messages: list[dict[str, Any]]) -> str:
-    user = _last_user(messages)
-    return (
-        "Je n'ai pas d'outil branché dans cette étape, donc je ne peux pas vérifier les offres. "
-        f"Voici une réponse non sourcée à : « {user[:180]} ». "
-        "Exemple typique d'hallucination : « 3 postes Senior Full Stack chez Google Cotonou, 2 500 000 FCFA, candidature avant vendredi. »"
-    )
 
 
 def _plan(messages: list[dict[str, Any]]) -> dict[str, Any]:
@@ -60,11 +42,8 @@ def _plan(messages: list[dict[str, Any]]) -> dict[str, Any]:
     done = _tool_names_since_user(messages)
     results = _tool_results_since_user(messages)
 
-    wants_offers = any(word in user for word in ("offre", "emploi", "full stack", "freelance", "stage", "short-list", "short list"))
+    wants_offers = any(word in user for word in ("offre", "emploi", "full stack", "freelance", "stage"))
     wants_weather = "météo" in user or "meteo" in user or "temps" in user
-    wants_email = "email" in user or "mail" in user or "récap" in user or "recap" in user
-    wants_cal = "calendar" in user or "agenda" in user or "créneau" in user or "creneau" in user or "programme" in user
-    wants_save = "enregistr" in user or "short-list" in user or "short list" in user or wants_offers
 
     if wants_offers and "search_offers" not in done:
         return {
@@ -82,78 +61,25 @@ def _plan(messages: list[dict[str, Any]]) -> dict[str, Any]:
             ],
         }
 
-    if wants_save and "search_offers" in done and "save_offer" not in done:
-        offers = _offers_from(results.get("search_offers") or {})
-        calls = []
-        for index, offer in enumerate(offers[:3]):
-            calls.append(
-                _call(
-                    f"call_save_{index}",
-                    "save_offer",
-                    {
-                        "title": offer.get("title") or f"Offre {index + 1}",
-                        "source": offer.get("source") or "web",
-                        "url": offer.get("url") or "https://example.org",
-                        "notes": "Retenue pour la short-list de démo.",
-                    },
-                )
-            )
-        if calls:
-            return {"type": "tools", "calls": calls}
-
-    pending_calls = []
     if wants_weather and "get_weather" not in done:
-        city = "Cotonou" if "cotonou" in user else _guess_city(user)
-        pending_calls.append(_call("call_weather", "get_weather", {"city": city}))
-    if pending_calls:
-        return {"type": "tools", "calls": pending_calls}
+        return {"type": "tools", "calls": [_call("call_weather", "get_weather", {"city": _guess_city(user)})]}
 
-    hitl_calls = []
-    if wants_email and "send_email" not in done:
-        hitl_calls.append(
-            _call(
-                "call_email",
-                "send_email",
-                {
-                    "to": "candidat.demo@example.com",
-                    "subject": "Récapitulatif short-list Full Stack / IA",
-                    "body": _email_body(results),
-                },
-            )
-        )
-    if wants_cal and "create_calendar_event" not in done:
-        start = _tomorrow_nine()
-        hitl_calls.append(
-            _call(
-                "call_cal",
-                "create_calendar_event",
-                {
-                    "title": "Candidatures Full Stack / IA",
-                    "start_iso": start,
-                    "duration_minutes": 45,
-                    "description": "Créneau pour postuler aux offres de la short-list.",
-                },
-            )
-        )
-    if hitl_calls:
-        return {"type": "tools", "calls": hitl_calls}
-
-    if not done and not wants_offers and not wants_weather:
+    if not done:
         return {
             "type": "tools",
             "calls": [_call("call_web", "web_search", {"query": _last_user(messages)[:200]})],
         }
 
-    return {"type": "text", "text": _final_text(results, wants_email, wants_cal)}
+    return {"type": "text", "text": _final_text(results)}
 
 
-def _final_text(results: dict[str, Any], wants_email: bool, wants_cal: bool) -> str:
-    lines = ["Voici le point de situation."]
-    offers = _offers_from(results.get("search_offers") or {})
+def _final_text(results: dict[str, Any]) -> str:
+    lines = ["Voici le point de situation (étape 1 : recherche et météo)."]
+    offers = list((results.get("search_offers") or {}).get("offers") or [])
     if offers:
-        lines.append("Offres retenues :")
+        lines.append("Offres trouvées :")
         for offer in offers[:3]:
-            lines.append(f"- {offer.get('title')} ({offer.get('source')})")
+            lines.append(f"- {offer.get('title')} ({offer.get('source')}) — {offer.get('url')}")
     weather = results.get("get_weather") or {}
     if weather.get("ok"):
         forecast = weather.get("forecast") or []
@@ -164,33 +90,12 @@ def _final_text(results: dict[str, Any], wants_email: bool, wants_cal: bool) -> 
             f"Demain : {tomorrow.get('condition', 'n/a')} "
             f"({tomorrow.get('min_c')}–{tomorrow.get('max_c')}°C)."
         )
-    if wants_email:
-        lines.append("L'email récapitulatif est prêt : validez la carte à droite pour l'envoyer.")
-    if wants_cal:
-        lines.append("Le créneau agenda est prêt : validez la carte pour le créer dans Google Calendar.")
+    web = list((results.get("web_search") or {}).get("results") or [])
+    if web and not offers:
+        lines.append("Résultats web :")
+        for item in web[:2]:
+            lines.append(f"- {item.get('title')} — {item.get('url')}")
     return "\n".join(lines)
-
-
-def _email_body(results: dict[str, Any]) -> str:
-    offers = _offers_from(results.get("search_offers") or {})
-    weather = results.get("get_weather") or {}
-    lines = ["Bonjour,", "", "Voici le récapitulatif de la session :", ""]
-    for offer in offers[:3]:
-        lines.append(f"- {offer.get('title')} — {offer.get('url')}")
-    if weather.get("ok"):
-        lines.append("")
-        lines.append(
-            f"Météo {weather.get('city')}: {weather.get('current', {}).get('condition')} "
-            f"{weather.get('current', {}).get('temp_c')}°C."
-        )
-    lines.extend(["", "Créneau proposé : demain 9h, 45 minutes, pour postuler.", "", "Copilote Opportunités & Agenda"])
-    return "\n".join(lines)
-
-
-def _offers_from(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    if payload.get("offers"):
-        return list(payload["offers"])
-    return list(payload.get("results") or [])
 
 
 def _tool_names_since_user(messages: list[dict[str, Any]]) -> set[str]:
@@ -238,16 +143,15 @@ def _last_user(messages: list[dict[str, Any]]) -> str:
 
 
 def _guess_city(user: str) -> str:
-    match = re.search(r"météo à ([a-zàâéèêëïîôùûüç\- ]+)", user)
+    if "cotonou" in user:
+        return "Cotonou"
+    match = re.search(
+        r"m[ée]t[ée]o\s+(?:à|a|pour)\s+([a-zàâéèêëïîôùûüç\- ]+?)(?:\s+(?:pour|demain|aujourd|ce|cette|et|,)|[.,?!]|$)",
+        user,
+    )
     if match:
         return match.group(1).strip().title()
     return "Cotonou"
-
-
-def _tomorrow_nine() -> str:
-    now = datetime.now(TZ)
-    start = (now + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
-    return start.isoformat()
 
 
 def _call(call_id: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:

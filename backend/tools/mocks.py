@@ -1,4 +1,4 @@
-"""Réponses mockées réalistes pour DEMO_OFFLINE=1 (démo sans Wi-Fi)."""
+"""Réponses mockées étape 1 : recherche d'offres, web et météo."""
 
 from __future__ import annotations
 
@@ -46,7 +46,11 @@ def mock_search_offers(query: str, location: str = "", remote_only: bool = False
     offers = list(MOCK_OFFERS)
     blob = f"{query} {location}".lower()
     if remote_only or "remote" in blob:
-        offers = [item for item in offers if "remote" in (item["title"] + item["summary"]).lower() or "télétravail" in item["summary"].lower()]
+        offers = [
+            item
+            for item in offers
+            if "remote" in (item["title"] + item["summary"]).lower() or "télétravail" in item["summary"].lower()
+        ]
         if not offers:
             offers = list(MOCK_OFFERS[:3])
     if location:
@@ -114,28 +118,4 @@ def mock_weather(city: str) -> dict[str, Any]:
                 "condition": "Ciel voilé, humidité élevée, pas d'orage prévu le matin",
             },
         ],
-    }
-
-
-def mock_send_email(to: str, subject: str, body: str) -> dict[str, Any]:
-    return {
-        "ok": True,
-        "mocked": True,
-        "message_id": "offline-mail-cotonou-001",
-        "to": to,
-        "subject": subject,
-        "bytes": len(body.encode("utf-8")),
-    }
-
-
-def mock_calendar_event(title: str, start_iso: str, duration_minutes: int, description: str = "") -> dict[str, Any]:
-    return {
-        "ok": True,
-        "mocked": True,
-        "event_id": "offline-cal-cotonou-001",
-        "html_link": "https://calendar.google.com/calendar/event?eid=offline-demo",
-        "title": title,
-        "start_iso": start_iso,
-        "duration_minutes": duration_minutes,
-        "description": description,
     }
