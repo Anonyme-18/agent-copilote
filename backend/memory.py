@@ -1,14 +1,15 @@
-"""Mémoire de session SQLite : historique, short-list, approbations."""
+"""Mémoire de session SQLite — étape 2 : historique et short-list."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from config import settings
-from schemas import PendingApproval, SavedOffer
+from schemas import SavedOffer
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
@@ -25,14 +26,6 @@ CREATE TABLE IF NOT EXISTS offers (
     url TEXT NOT NULL,
     notes TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS approvals (
-    token TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    action TEXT NOT NULL,
-    payload TEXT NOT NULL,
-    status TEXT NOT NULL,
-    result TEXT
-);
 """
 
 
@@ -46,16 +39,16 @@ def _connect() -> sqlite3.Connection:
 
 
 def reset_db() -> None:
-    """Utilisé par les tests pour repartir d'une base vide."""
+    """Utilisé pour repartir d'une base vide."""
     path = Path(settings.sqlite_path)
     if path.exists():
         path.unlink()
-    with _connect():
+    with closing(_connect()):
         pass
 
 
 def load_history(session_id: str) -> list[dict[str, Any]]:
-    with _connect() as conn:
+    with closing(_connect()) as conn:
         rows = conn.execute(
             "SELECT payload FROM messages WHERE session_id = ? ORDER BY position",
             (session_id,),
@@ -64,78 +57,39 @@ def load_history(session_id: str) -> list[dict[str, Any]]:
 
 
 def save_history(session_id: str, messages: list[dict[str, Any]]) -> None:
-    with _connect() as conn:
-        conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
-        conn.executemany(
-            "INSERT INTO messages (session_id, position, payload) VALUES (?, ?, ?)",
-            [
-                (session_id, index, json.dumps(message, ensure_ascii=False))
-                for index, message in enumerate(messages)
-            ],
-        )
+    with closing(_connect()) as conn:
+        with conn:
+            conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+            conn.executemany(
+                "INSERT INTO messages (session_id, position, payload) VALUES (?, ?, ?)",
+                [
+                    (session_id, index, json.dumps(message, ensure_ascii=False))
+                    for index, message in enumerate(messages)
+                ],
+            )
 
 
 def save_offer(session_id: str, title: str, source: str, url: str, notes: str = "") -> SavedOffer:
-    with _connect() as conn:
-        cursor = conn.execute(
-            "INSERT INTO offers (session_id, title, source, url, notes) VALUES (?, ?, ?, ?, ?)",
-            (session_id, title, source, url, notes),
-        )
-        offer_id = int(cursor.lastrowid)
+    with closing(_connect()) as conn:
+        with conn:
+            existing = conn.execute(
+                "SELECT id, title, source, url, notes FROM offers WHERE session_id = ? AND url = ? ORDER BY id LIMIT 1",
+                (session_id, url),
+            ).fetchone()
+            if existing is not None:
+                return SavedOffer(**dict(existing))
+            cursor = conn.execute(
+                "INSERT INTO offers (session_id, title, source, url, notes) VALUES (?, ?, ?, ?, ?)",
+                (session_id, title, source, url, notes),
+            )
+            offer_id = int(cursor.lastrowid)
     return SavedOffer(id=offer_id, title=title, source=source, url=url, notes=notes)
 
 
 def list_offers(session_id: str) -> list[SavedOffer]:
-    with _connect() as conn:
+    with closing(_connect()) as conn:
         rows = conn.execute(
             "SELECT id, title, source, url, notes FROM offers WHERE session_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
     return [SavedOffer(**dict(row)) for row in rows]
-
-
-def insert_approval(token: str, session_id: str, action: str, payload: dict[str, Any]) -> None:
-    with _connect() as conn:
-        conn.execute(
-            "INSERT INTO approvals (token, session_id, action, payload, status) VALUES (?, ?, ?, ?, ?)",
-            (token, session_id, action, json.dumps(payload, ensure_ascii=False), "pending"),
-        )
-
-
-def get_approval(token: str) -> dict[str, Any] | None:
-    with _connect() as conn:
-        row = conn.execute("SELECT * FROM approvals WHERE token = ?", (token,)).fetchone()
-    if row is None:
-        return None
-    data = dict(row)
-    data["payload"] = json.loads(data["payload"])
-    data["result"] = json.loads(data["result"]) if data["result"] else None
-    return data
-
-
-def set_approval_status(token: str, status: str, result: dict[str, Any] | None = None) -> None:
-    with _connect() as conn:
-        conn.execute(
-            "UPDATE approvals SET status = ?, result = ? WHERE token = ?",
-            (status, json.dumps(result, ensure_ascii=False) if result else None, token),
-        )
-
-
-def list_pending(session_id: str) -> list[PendingApproval]:
-    with _connect() as conn:
-        rows = conn.execute(
-            "SELECT token, action, status, payload FROM approvals "
-            "WHERE session_id = ? AND status = 'pending' ORDER BY rowid",
-            (session_id,),
-        ).fetchall()
-    pending: list[PendingApproval] = []
-    for row in rows:
-        pending.append(
-            PendingApproval(
-                token=row["token"],
-                action=row["action"],
-                status=row["status"],
-                preview=json.loads(row["payload"]),
-            )
-        )
-    return pending

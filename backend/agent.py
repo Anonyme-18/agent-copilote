@@ -1,4 +1,4 @@
-"""Boucle tool-calling — étape 1."""
+"""Boucle tool-calling avec mémoire SQLite — étape 2."""
 
 from __future__ import annotations
 
@@ -14,8 +14,10 @@ from tools.registry import TOOL_SCHEMAS, execute_tool
 
 SYSTEM_PROMPT = (
     "Tu es le Copilote Opportunités & Agenda. "
-    "Utilise search_offers, web_search et get_weather. Réponds en français, en citant tes sources."
+    "Utilise search_offers, web_search, get_weather et save_offer. "
+    "Réponds en français, en citant tes sources."
 )
+
 
 def run_agent(session_id: str, user_message: str) -> ChatResponse:
     history = load_history(session_id)
