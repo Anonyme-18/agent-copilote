@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   confirmApproval,
   fetchHealth,
@@ -20,19 +20,65 @@ const DEMO_PROMPT =
   "Trouve-moi 3 offres développeur Full Stack ou IA en remote ou en Afrique de l'Ouest, enregistre les meilleures dans ma short-list, donne-moi la météo à Cotonou pour demain, prépare un email récapitulatif à m'envoyer et programme un créneau de 45 minutes demain à 9h dans mon Google Calendar pour postuler.";
 
 const QUICK_PROMPTS = [
-  { label: "Prompt démo unifié", text: DEMO_PROMPT },
+  { label: "Démo complète", hint: "Offres · météo · email · agenda", text: DEMO_PROMPT },
   {
-    label: "Offres Full Stack remote",
+    label: "Offres remote",
+    hint: "Full Stack, cette semaine",
     text: "Quelles offres développeur Full Stack en remote ou en Afrique de l'Ouest sont pertinentes cette semaine ?",
   },
-  { label: "Météo Cotonou", text: "Donne-moi la météo actuelle et la prévision de demain à Cotonou." },
+  { label: "Météo Cotonou", hint: "Aujourd'hui et demain", text: "Donne-moi la météo actuelle et la prévision de demain à Cotonou." },
 ];
+
+const FIELD_LABELS: Record<string, string> = {
+  to: "Destinataire",
+  subject: "Objet",
+  body: "Message",
+  title: "Titre",
+  start_iso: "Début",
+  duration_minutes: "Durée",
+  description: "Description",
+  location: "Lieu",
+  notes: "Note",
+};
 
 function newSessionId() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) {
     return crypto.randomUUID();
   }
   return `sess-${Date.now()}`;
+}
+
+function formatValue(key: string, value: unknown) {
+  if (value == null || value === "") return "—";
+  if (key === "duration_minutes") return `${value} min`;
+  if (key === "start_iso" && typeof value === "string") {
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) {
+      return date.toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" });
+    }
+  }
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value);
+}
+
+function formatArgs(args: Record<string, unknown>) {
+  const parts = Object.entries(args)
+    .filter(([, value]) => value !== "" && value != null)
+    .map(([key, value]) => {
+      const text = formatValue(key, value).replace(/\s+/g, " ");
+      const clipped = text.length > 64 ? `${text.slice(0, 61)}…` : text;
+      return `${FIELD_LABELS[key] ?? key} ${clipped}`;
+    });
+  return parts.length ? parts.join(" · ") : "aucun argument";
+}
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
 }
 
 export default function CopilotApp() {
@@ -83,10 +129,7 @@ export default function CopilotApp() {
     setError(null);
     setMessages((prev) => [...prev, { role: "user", content: message }]);
     setInput("");
-    setTrace((prev) => [
-      ...prev,
-      { name: "agent", arguments: {}, duration_ms: 0, status: "pending" },
-    ]);
+    setTrace((prev) => [...prev, { name: "agent", arguments: {}, duration_ms: 0, status: "pending" }]);
     try {
       const response = await sendChat(sessionId, message);
       setMessages((prev) => [...prev, { role: "assistant", content: response.reply }]);
@@ -104,6 +147,13 @@ export default function CopilotApp() {
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     void submit(input);
+  }
+
+  function onComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void submit(input);
+    }
   }
 
   function resetSession() {
@@ -146,191 +196,175 @@ export default function CopilotApp() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f3efe6] text-[#1f1a17]">
-      <header className="border-b border-[#ddd4c6] bg-[#faf7f1]">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-5 py-3">
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="mark">CO</div>
           <div>
-            <p className="text-[11px] uppercase tracking-[0.16em] text-[#6d645a]">
-              Atelier Building AI Agents · Cotonou
-            </p>
-            <h1 className="text-lg font-semibold tracking-tight">Copilote Opportunités & Agenda</h1>
+            <p className="kicker">Building AI Agents · Cotonou</p>
+            <h1>Copilote Opportunités & Agenda</h1>
           </div>
-          <div className="flex items-center gap-3 text-sm">
-            <span className="rounded border border-[#ddd4c6] bg-white px-2 py-1 font-mono text-xs text-[#5c554c]">
-              session {shortSession || "…"}
-            </span>
-            <span
-              className={`rounded px-2 py-1 text-xs font-semibold tracking-wide ${
-                mode === "offline"
-                  ? "bg-[#efe4c8] text-[#6a4b12]"
-                  : mode === "live"
-                    ? "bg-[#dce8e4] text-[#1a5c54]"
-                    : "bg-[#ece7de] text-[#6d645a]"
-              }`}
-            >
-              {mode === "inconnu" ? "MODE …" : mode.toUpperCase()}
-            </span>
-            <button
-              type="button"
-              onClick={resetSession}
-              className="rounded border border-[#1f1a17] px-3 py-1.5 text-xs font-medium hover:bg-[#1f1a17] hover:text-[#faf7f1]"
-            >
-              Nouvelle session
-            </button>
-          </div>
+        </div>
+        <div className="topbar-actions">
+          <span className="session-id">{shortSession || "········"}</span>
+          <ModeBadge mode={mode} />
+          <button type="button" className="btn" onClick={resetSession}>
+            <IconPlus />
+            Nouvelle session
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-[1440px] grid-cols-1 gap-4 px-5 py-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
-        <section className="flex min-h-[calc(100vh-7.5rem)] flex-col rounded-md border border-[#ddd4c6] bg-[#faf7f1]">
-          <div className="border-b border-[#ddd4c6] px-4 py-3">
-            <h2 className="text-sm font-semibold">Conversation</h2>
-            <p className="text-xs text-[#6d645a]">
-              L&apos;agent cherche, mémorise, puis demande une validation avant d&apos;écrire.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-2 border-b border-[#ddd4c6] px-4 py-3">
-            {QUICK_PROMPTS.map((prompt) => (
-              <button
-                key={prompt.label}
-                type="button"
-                disabled={busy}
-                onClick={() => void submit(prompt.text)}
-                className="rounded border border-[#cfc4b4] bg-white px-2.5 py-1 text-left text-xs hover:border-[#1a5c54] disabled:opacity-50"
-              >
-                {prompt.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-            {messages.length === 0 && (
-              <p className="text-sm text-[#6d645a]">
-                Posez une question ou lancez le prompt de démo. Les outils, la short-list et les
-                validations apparaissent à droite.
-              </p>
+      <main className="workspace">
+        <section className="pane thread">
+          <div className="pane-head">
+            <div>
+              <h2>Conversation</h2>
+              <p>Recherche, mémoire, puis validation avant d&apos;écrire.</p>
+            </div>
+            {busy && (
+              <span className="busy">
+                <IconSpinner />
+                En cours
+              </span>
             )}
-            {messages.map((message, index) => (
-              <article
-                key={`${message.role}-${index}`}
-                className={`max-w-[92%] rounded-md px-3 py-2 text-sm leading-6 ${
-                  message.role === "user"
-                    ? "ml-auto bg-[#1a5c54] text-[#f4faf8]"
-                    : "bg-white text-[#1f1a17] ring-1 ring-[#e6ddd0]"
-                }`}
-              >
-                <p className="whitespace-pre-wrap">{message.content}</p>
-              </article>
-            ))}
-            {busy && <p className="text-xs text-[#6d645a]">L&apos;agent travaille…</p>}
-            <div ref={bottomRef} />
           </div>
 
-          {error && (
-            <p className="mx-4 mb-2 rounded border border-[#c9b0a6] bg-[#f8ece7] px-3 py-2 text-xs text-[#7a2e1f]">
-              {error}
-            </p>
-          )}
+          <div className="thread-body">
+            {messages.length === 0 ? (
+              <div className="start">
+                <p className="kicker">Suggestions</p>
+                <p>
+                  Lancez la démo. La trace, la short-list et les validations se remplissent à droite.
+                </p>
+                <div className="suggestions">
+                  {QUICK_PROMPTS.map((prompt, index) => (
+                    <button
+                      key={prompt.label}
+                      type="button"
+                      disabled={busy}
+                      className={index === 0 ? "chip chip--primary" : "chip"}
+                      onClick={() => void submit(prompt.text)}
+                    >
+                      <b>{prompt.label}</b>
+                      <span>{prompt.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="thread-inner">
+                {messages.map((message, index) => (
+                  <article
+                    key={`${message.role}-${index}`}
+                    className={message.role === "user" ? "msg msg--user" : "msg"}
+                  >
+                    <p className="msg-role">{message.role === "user" ? "Vous" : "Copilote"}</p>
+                    <div className={message.role === "user" ? "bubble bubble--user" : "bubble bubble--assistant"}>
+                      {message.content}
+                    </div>
+                  </article>
+                ))}
+                <div ref={bottomRef} />
+              </div>
+            )}
+          </div>
 
-          <form onSubmit={onSubmit} className="border-t border-[#ddd4c6] p-3">
-            <div className="flex gap-2">
+          {error && <p className="alert">{error}</p>}
+
+          <form className="composer-wrap" onSubmit={onSubmit}>
+            <div className="composer">
               <textarea
                 value={input}
-                onChange={(event) => setInput(event.target.value)}
-                rows={3}
+                rows={1}
                 placeholder="Écrire un message…"
-                className="flex-1 resize-none rounded border border-[#cfc4b4] bg-white px-3 py-2 text-sm outline-none focus:border-[#1a5c54]"
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={onComposerKeyDown}
               />
-              <button
-                type="submit"
-                disabled={busy || !input.trim()}
-                className="self-end rounded bg-[#1a5c54] px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
-              >
-                Envoyer
+              <button type="submit" className="send" disabled={busy || !input.trim()} aria-label="Envoyer">
+                <IconSend />
               </button>
             </div>
+            <p className="composer-hint">Entrée pour envoyer · Maj+Entrée pour une ligne</p>
           </form>
         </section>
 
-        <aside className="grid gap-4 lg:grid-rows-3">
-          <Panel title="Trace des outils" hint="Nom, arguments, durée, statut">
+        <aside className="pane inspector">
+          <InspectorSection icon={<IconWrench />} title="Trace des outils" count={trace.length}>
             {trace.length === 0 ? (
-              <Empty text="Aucun appel d'outil pour cette session." />
+              <p className="empty">Les appels d&apos;outils apparaissent ici, avec durée et statut.</p>
             ) : (
-              <ul className="space-y-2">
+              <ol className="timeline">
                 {trace.map((item, index) => (
-                  <li key={`${item.name}-${index}`} className="rounded border border-[#e6ddd0] bg-white p-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold">{item.name}</span>
-                      <StatusBadge status={item.status} />
+                  <li key={`${item.name}-${index}`}>
+                    <span className={`dot dot--${item.status}`} />
+                    <div className="row">
+                      <span className="tool-name">{item.name}</span>
+                      <span className="row">
+                        <span className="ms">{item.duration_ms} ms</span>
+                        <StatusBadge status={item.status} />
+                      </span>
                     </div>
-                    <p className="mt-1 font-mono text-[11px] text-[#6d645a]">
-                      {item.duration_ms} ms · {JSON.stringify(item.arguments)}
-                    </p>
+                    <p className="args">{formatArgs(item.arguments)}</p>
                   </li>
                 ))}
-              </ul>
+              </ol>
             )}
-          </Panel>
+          </InspectorSection>
 
-          <Panel title="Short-list sauvegardée" hint="Mémoire de session SQLite">
+          <InspectorSection icon={<IconBookmark />} title="Short-list" count={offers.length}>
             {offers.length === 0 ? (
-              <Empty text="Aucune offre enregistrée." />
+              <p className="empty">Les offres enregistrées par l&apos;agent s&apos;affichent ici.</p>
             ) : (
-              <ul className="space-y-2">
+              <ul className="cards">
                 {offers.map((offer) => (
-                  <li key={offer.id} className="rounded border border-[#e6ddd0] bg-white p-2">
-                    <p className="text-sm font-medium">{offer.title}</p>
-                    <p className="text-xs text-[#6d645a]">{offer.source}</p>
-                    <a
-                      href={offer.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="break-all text-xs text-[#1a5c54] underline"
-                    >
-                      {offer.url}
+                  <li key={offer.id} className="card">
+                    <div className="row">
+                      <p className="card-title">{offer.title}</p>
+                      <span className="source">{offer.source}</span>
+                    </div>
+                    <a className="link" href={offer.url} target="_blank" rel="noreferrer">
+                      {hostOf(offer.url)}
+                      <IconLink />
                     </a>
-                    {offer.notes && <p className="mt-1 text-xs text-[#5c554c]">{offer.notes}</p>}
+                    {offer.notes ? <p className="notes">{offer.notes}</p> : null}
                   </li>
                 ))}
               </ul>
             )}
-          </Panel>
+          </InspectorSection>
 
-          <Panel title="Validations humaines" hint="Email et agenda : rien ne part sans accord">
+          <InspectorSection icon={<IconMail />} title="Validations" count={approvals.length}>
             {approvals.length === 0 ? (
-              <Empty text="Aucune action en attente." />
+              <p className="empty">Email et agenda restent ici tant que vous n&apos;avez pas décidé.</p>
             ) : (
-              <ul className="space-y-3">
+              <ul className="cards">
                 {approvals.map((item) => (
-                  <li key={item.token} className="rounded border border-[#e6ddd0] bg-white p-3">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-[#1a5c54]">
-                      {item.action === "send_email" ? "Email prêt à partir" : "Événement agenda prêt"}
-                    </p>
-                    <dl className="mt-2 space-y-1 text-xs">
+                  <li key={item.token} className="approval">
+                    <div className="approval-head">
+                      {item.action === "send_email" ? <IconMail /> : <IconCalendar />}
+                      <p>{item.action === "send_email" ? "Email prêt à partir" : "Créneau prêt à créer"}</p>
+                    </div>
+                    <dl className="fields">
                       {Object.entries(item.preview).map(([key, value]) => (
                         <div key={key}>
-                          <dt className="font-medium text-[#6d645a]">{key}</dt>
-                          <dd className="whitespace-pre-wrap text-[#1f1a17]">{String(value)}</dd>
+                          <dt>{FIELD_LABELS[key] ?? key}</dt>
+                          <dd>{formatValue(key, value)}</dd>
                         </div>
                       ))}
                     </dl>
-                    <div className="mt-3 flex gap-2">
+                    <div className="actions">
                       <button
                         type="button"
+                        className="btn btn--primary"
                         disabled={busy}
                         onClick={() => void onConfirm(item.token)}
-                        className="rounded bg-[#1a5c54] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
                       >
+                        <IconCheck />
                         Approuver
                       </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void onReject(item.token)}
-                        className="rounded border border-[#1f1a17] px-3 py-1.5 text-xs font-medium disabled:opacity-40"
-                      >
+                      <button type="button" className="btn" disabled={busy} onClick={() => void onReject(item.token)}>
+                        <IconClose />
                         Refuser
                       </button>
                     </div>
@@ -338,44 +372,151 @@ export default function CopilotApp() {
                 ))}
               </ul>
             )}
-          </Panel>
+          </InspectorSection>
         </aside>
       </main>
     </div>
   );
 }
 
-function Panel({
+function InspectorSection({
+  icon,
   title,
-  hint,
+  count,
   children,
 }: {
+  icon: ReactNode;
   title: string;
-  hint: string;
+  count: number;
   children: ReactNode;
 }) {
   return (
-    <section className="flex min-h-[220px] flex-col overflow-hidden rounded-md border border-[#ddd4c6] bg-[#faf7f1]">
-      <div className="border-b border-[#ddd4c6] px-4 py-3">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <p className="text-xs text-[#6d645a]">{hint}</p>
+    <section className="section">
+      <div className="section-head">
+        <div className="section-title">
+          {icon}
+          <h2>{title}</h2>
+        </div>
+        <span className="count">{count}</span>
       </div>
-      <div className="flex-1 overflow-y-auto p-3">{children}</div>
+      <div className="section-body">{children}</div>
     </section>
   );
 }
 
-function Empty({ text }: { text: string }) {
-  return <p className="text-sm text-[#6d645a]">{text}</p>;
+function ModeBadge({ mode }: { mode: Mode | "inconnu" }) {
+  const kind = mode === "live" ? "live" : mode === "offline" ? "offline" : "unknown";
+  return (
+    <span className={`badge badge--${kind}`}>
+      <span className="pip" />
+      {mode === "inconnu" ? "CONNEXION" : mode.toUpperCase()}
+    </span>
+  );
 }
 
 function StatusBadge({ status }: { status: TraceItem["status"] }) {
-  const label = status === "ok" ? "OK" : status === "error" ? "erreur" : "en attente";
-  const tone =
-    status === "ok"
-      ? "bg-[#dce8e4] text-[#1a5c54]"
-      : status === "error"
-        ? "bg-[#f8ece7] text-[#7a2e1f]"
-        : "bg-[#efe4c8] text-[#6a4b12]";
-  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${tone}`}>{label}</span>;
+  const label = status === "ok" ? "OK" : status === "error" ? "Erreur" : "Attente";
+  return <span className={`status status--${status}`}>{label}</span>;
+}
+
+function Icon({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className ?? "icon"}
+      aria-hidden
+    >
+      {children}
+    </svg>
+  );
+}
+
+function IconPlus() {
+  return (
+    <Icon>
+      <path d="M12 5v14M5 12h14" />
+    </Icon>
+  );
+}
+
+function IconSend() {
+  return (
+    <Icon>
+      <path d="M22 2 11 13" />
+      <path d="M22 2 15 22 11 13 2 9z" />
+    </Icon>
+  );
+}
+
+function IconSpinner() {
+  return (
+    <Icon className="icon spin">
+      <path d="M21 12a9 9 0 1 1-6.2-8.6" />
+    </Icon>
+  );
+}
+
+function IconWrench() {
+  return (
+    <Icon>
+      <path d="M14.7 6.3a4 4 0 0 0-5.7 5.4L3 18l3 3 6.3-6a4 4 0 0 0 5.4-5.7l-3 3z" />
+    </Icon>
+  );
+}
+
+function IconBookmark() {
+  return (
+    <Icon>
+      <path d="M6 4h12v17l-6-3-6 3z" />
+    </Icon>
+  );
+}
+
+function IconMail() {
+  return (
+    <Icon>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3 7 9 6 9-6" />
+    </Icon>
+  );
+}
+
+function IconCalendar() {
+  return (
+    <Icon>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M8 3v4M16 3v4M3 10h18" />
+    </Icon>
+  );
+}
+
+function IconLink() {
+  return (
+    <Icon>
+      <path d="M14 5h5v5" />
+      <path d="M10 14 19 5" />
+      <path d="M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
+    </Icon>
+  );
+}
+
+function IconCheck() {
+  return (
+    <Icon>
+      <path d="m5 12 5 5 9-9" />
+    </Icon>
+  );
+}
+
+function IconClose() {
+  return (
+    <Icon>
+      <path d="M6 6l12 12M18 6 6 18" />
+    </Icon>
+  );
 }
