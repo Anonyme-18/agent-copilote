@@ -18,7 +18,11 @@ export const metadata: Metadata = {
   description: "Atelier Building AI Agents — copilote de recherche d'offres, météo et agenda.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
     <html lang="fr" className={`${sans.variable} ${mono.variable} h-full antialiased`}>
       <body className="min-h-full font-sans">{children}</body>

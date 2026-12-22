@@ -13,7 +13,9 @@ from openai import OpenAI
 
 from config import settings
 
-TZ = ZoneInfo("Africa/Porto-Novo")
+
+def _tz() -> ZoneInfo:
+    return ZoneInfo(settings.timezone)
 
 
 def get_client() -> Any:
@@ -51,7 +53,8 @@ def _plain_reply(messages: list[dict[str, Any]]) -> str:
     return (
         "Je n'ai pas d'outil branché dans cette étape, donc je ne peux pas vérifier les offres. "
         f"Voici une réponse non sourcée à : « {user[:180]} ». "
-        "Exemple typique d'hallucination : « 3 postes Senior Full Stack chez Google Cotonou, 2 500 000 FCFA, candidature avant vendredi. »"
+        "Exemple typique d'hallucination : « 3 postes Senior Full Stack chez Google Cotonou, "
+        "2 500 000 FCFA, candidature avant vendredi. »"
     )
 
 
@@ -60,11 +63,23 @@ def _plan(messages: list[dict[str, Any]]) -> dict[str, Any]:
     done = _tool_names_since_user(messages)
     results = _tool_results_since_user(messages)
 
-    wants_offers = any(word in user for word in ("offre", "emploi", "full stack", "freelance", "stage", "short-list", "short list"))
+    is_recall = any(phrase in user for phrase in ("rappelle", "déjà dans ma short", "deja dans ma short", "ma short-list ?"))
+    wants_offers = not is_recall and any(
+        word in user for word in ("offre", "emploi", "full stack", "freelance", "stage")
+    )
     wants_weather = "météo" in user or "meteo" in user or "temps" in user
     wants_email = "email" in user or "mail" in user or "récap" in user or "recap" in user
     wants_cal = "calendar" in user or "agenda" in user or "créneau" in user or "creneau" in user or "programme" in user
-    wants_save = "enregistr" in user or "short-list" in user or "short list" in user or wants_offers
+    wants_save = not is_recall and ("enregistr" in user or "short-list" in user or "short list" in user or wants_offers)
+
+    if is_recall and not (wants_offers or wants_weather or wants_email or wants_cal):
+        saved = _saved_offers_from_history(messages)
+        if saved:
+            lines = ["Voici les offres déjà enregistrées dans votre short-list :"]
+            for offer in saved:
+                lines.append(f"- {offer.get('title')} ({offer.get('source')}) — {offer.get('url')}")
+            return {"type": "text", "text": "\n".join(lines)}
+        return {"type": "text", "text": "Votre short-list est vide pour le moment."}
 
     if wants_offers and "search_offers" not in done:
         return {
@@ -101,12 +116,9 @@ def _plan(messages: list[dict[str, Any]]) -> dict[str, Any]:
         if calls:
             return {"type": "tools", "calls": calls}
 
-    pending_calls = []
     if wants_weather and "get_weather" not in done:
-        city = "Cotonou" if "cotonou" in user else _guess_city(user)
-        pending_calls.append(_call("call_weather", "get_weather", {"city": city}))
-    if pending_calls:
-        return {"type": "tools", "calls": pending_calls}
+        city = _guess_city(user)
+        return {"type": "tools", "calls": [_call("call_weather", "get_weather", {"city": city})]}
 
     hitl_calls = []
     if wants_email and "send_email" not in done:
@@ -122,14 +134,13 @@ def _plan(messages: list[dict[str, Any]]) -> dict[str, Any]:
             )
         )
     if wants_cal and "create_calendar_event" not in done:
-        start = _tomorrow_nine()
         hitl_calls.append(
             _call(
                 "call_cal",
                 "create_calendar_event",
                 {
                     "title": "Candidatures Full Stack / IA",
-                    "start_iso": start,
+                    "start_iso": _tomorrow_nine(),
                     "duration_minutes": 45,
                     "description": "Créneau pour postuler aux offres de la short-list.",
                 },
@@ -187,6 +198,23 @@ def _email_body(results: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _saved_offers_from_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    saved: list[dict[str, Any]] = []
+    for message in messages:
+        if message.get("role") != "tool":
+            continue
+        try:
+            payload = json.loads(message.get("content") or "{}")
+        except json.JSONDecodeError:
+            continue
+        offer = payload.get("saved")
+        if isinstance(offer, dict) and offer.get("url") and offer["url"] not in seen:
+            seen.add(offer["url"])
+            saved.append(offer)
+    return saved
+
+
 def _offers_from(payload: dict[str, Any]) -> list[dict[str, Any]]:
     if payload.get("offers"):
         return list(payload["offers"])
@@ -238,14 +266,19 @@ def _last_user(messages: list[dict[str, Any]]) -> str:
 
 
 def _guess_city(user: str) -> str:
-    match = re.search(r"météo à ([a-zàâéèêëïîôùûüç\- ]+)", user)
+    if "cotonou" in user:
+        return "Cotonou"
+    match = re.search(
+        r"m[ée]t[ée]o\s+(?:à|a|pour)\s+([a-zàâéèêëïîôùûüç\- ]+?)(?:\s+(?:pour|demain|aujourd|ce|cette|et|,)|[.,?!]|$)",
+        user,
+    )
     if match:
         return match.group(1).strip().title()
     return "Cotonou"
 
 
 def _tomorrow_nine() -> str:
-    now = datetime.now(TZ)
+    now = datetime.now(_tz())
     start = (now + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
     return start.isoformat()
 

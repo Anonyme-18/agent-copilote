@@ -26,7 +26,7 @@ def test_offline_tools_return_mocked_payloads(db_path):
     assert event["ok"] and event["mocked"] is True
 
 
-def test_health_and_chat_offline_demo_prompt(db_path):
+def test_health_and_chat_offline_demo_prompt_e2e(db_path):
     client = TestClient(app)
     health = client.get("/api/health")
     assert health.status_code == 200
@@ -49,3 +49,22 @@ def test_health_and_chat_offline_demo_prompt(db_path):
     assert "create_calendar_event" in names
     assert payload["saved_offers"]
     assert len(payload["pending_approvals"]) == 2
+
+    # Vérifier le blocage avant confirmation dans la trace
+    pending_trace = [item for item in payload["trace"] if item["name"] in {"send_email", "create_calendar_event"}]
+    assert all(item["status"] == "pending" for item in pending_trace)
+    assert all(item["result"]["status"] == "pending_approval" for item in pending_trace)
+
+    # Confirmer l'email et refuser l'événement agenda
+    tokens = {item["action"]: item["token"] for item in payload["pending_approvals"]}
+    confirmed = client.post(f"/api/approvals/{tokens['send_email']}/confirm")
+    assert confirmed.status_code == 200
+    assert confirmed.json()["status"] == "confirmed"
+    assert confirmed.json()["detail"]["message_id"] == "offline-mail-cotonou-001"
+
+    assert client.post(f"/api/approvals/{tokens['send_email']}/confirm").status_code == 409
+
+    rejected = client.post(f"/api/approvals/{tokens['create_calendar_event']}/reject")
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "rejected"
+    assert rejected.json()["pending_approvals"] == []

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   confirmApproval,
   fetchHealth,
@@ -15,6 +15,9 @@ import type {
   SavedOffer,
   TraceItem,
 } from "@/lib/types";
+
+const SESSION_KEY = "copilote_session_id";
+const sessionListeners = new Set<() => void>();
 
 const DEMO_PROMPT =
   "Trouve-moi 3 offres développeur Full Stack ou IA en remote ou en Afrique de l'Ouest, enregistre les meilleures dans ma short-list, donne-moi la météo à Cotonou pour demain, prépare un email récapitulatif à m'envoyer et programme un créneau de 45 minutes demain à 9h dans mon Google Calendar pour postuler.";
@@ -46,6 +49,39 @@ function newSessionId() {
     return crypto.randomUUID();
   }
   return `sess-${Date.now()}`;
+}
+
+function getOrCreateSessionId() {
+  const stored = window.localStorage.getItem(SESSION_KEY);
+  if (stored) return stored;
+  const id = newSessionId();
+  window.localStorage.setItem(SESSION_KEY, id);
+  return id;
+}
+
+function rotateSessionId() {
+  const id = newSessionId();
+  window.localStorage.setItem(SESSION_KEY, id);
+  sessionListeners.forEach((listener) => listener());
+  return id;
+}
+
+function subscribeSession(listener: () => void) {
+  sessionListeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    sessionListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
+function safeHref(url: string) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function formatValue(key: string, value: unknown) {
@@ -82,23 +118,17 @@ function hostOf(url: string) {
 }
 
 export default function CopilotApp() {
-  const [sessionId, setSessionId] = useState("");
+  const sessionId = useSyncExternalStore(subscribeSession, getOrCreateSessionId, () => "");
   const [mode, setMode] = useState<Mode | "inconnu">("inconnu");
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [trace, setTrace] = useState<TraceItem[]>([]);
   const [offers, setOffers] = useState<SavedOffer[]>([]);
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const stored = window.localStorage.getItem("copilote_session_id");
-    const id = stored || newSessionId();
-    window.localStorage.setItem("copilote_session_id", id);
-    setSessionId(id);
-  }, []);
 
   useEffect(() => {
     fetchHealth()
@@ -127,6 +157,7 @@ export default function CopilotApp() {
     if (!message || !sessionId || busy) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     setMessages((prev) => [...prev, { role: "user", content: message }]);
     setInput("");
     setTrace((prev) => [...prev, { name: "agent", arguments: {}, duration_ms: 0, status: "pending" }]);
@@ -157,23 +188,25 @@ export default function CopilotApp() {
   }
 
   function resetSession() {
-    const id = newSessionId();
-    window.localStorage.setItem("copilote_session_id", id);
-    setSessionId(id);
+    rotateSessionId();
     setMessages([]);
     setTrace([]);
     setOffers([]);
     setApprovals([]);
+    setNotice(null);
     setError(null);
   }
 
   async function onConfirm(token: string) {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const result = await confirmApproval(token);
       setOffers(result.saved_offers);
       setApprovals(result.pending_approvals);
+      const label = result.action === "send_email" ? "Email envoyé." : "Événement agenda créé.";
+      setNotice(label);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Confirmation impossible");
     } finally {
@@ -184,10 +217,12 @@ export default function CopilotApp() {
   async function onReject(token: string) {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const result = await rejectApproval(token);
       setOffers(result.saved_offers);
       setApprovals(result.pending_approvals);
+      setNotice("Action refusée et annulée.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Refus impossible");
     } finally {
@@ -271,6 +306,7 @@ export default function CopilotApp() {
           </div>
 
           {error && <p className="alert">{error}</p>}
+          {notice && !error && <p className="alert alert--ok">{notice}</p>}
 
           <form className="composer-wrap" onSubmit={onSubmit}>
             <div className="composer">
@@ -317,19 +353,26 @@ export default function CopilotApp() {
               <p className="empty">Les offres enregistrées par l&apos;agent s&apos;affichent ici.</p>
             ) : (
               <ul className="cards">
-                {offers.map((offer) => (
-                  <li key={offer.id} className="card">
-                    <div className="row">
-                      <p className="card-title">{offer.title}</p>
-                      <span className="source">{offer.source}</span>
-                    </div>
-                    <a className="link" href={offer.url} target="_blank" rel="noreferrer">
-                      {hostOf(offer.url)}
-                      <IconLink />
-                    </a>
-                    {offer.notes ? <p className="notes">{offer.notes}</p> : null}
-                  </li>
-                ))}
+                {offers.map((offer) => {
+                  const href = safeHref(offer.url);
+                  return (
+                    <li key={offer.id} className="card">
+                      <div className="row">
+                        <p className="card-title">{offer.title}</p>
+                        <span className="source">{offer.source}</span>
+                      </div>
+                      {href ? (
+                        <a className="link" href={href} target="_blank" rel="noreferrer">
+                          {hostOf(offer.url)}
+                          <IconLink />
+                        </a>
+                      ) : (
+                        <span className="link">{hostOf(offer.url)}</span>
+                      )}
+                      {offer.notes ? <p className="notes">{offer.notes}</p> : null}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </InspectorSection>

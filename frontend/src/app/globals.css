@@ -366,6 +366,12 @@ textarea {
   font-size: 12px;
 }
 
+.alert--ok {
+  border-color: #c6ded7;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .inspector {
   background: var(--canvas);
 }

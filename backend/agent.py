@@ -1,4 +1,4 @@
-"""Boucle principale de l'agent — à lire et coder en direct."""
+"""Boucle principale de l'agent — courte, lisible et plafonnée."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ dans une short-list, à consulter la météo, puis à préparer un email ou un
 s'exécutent tout de suite. send_email et create_calendar_event ne font que
 préparer une action : n'affirme jamais qu'elles sont déjà envoyées ou créées.
 Réponds en français, de façon concise et factuelle, en citant tes sources.
-Date et heure actuelles : {now} (fuseau Africa/Porto-Novo).
+Date et heure actuelles : {now} (fuseau {tz}).
 """
 
 
@@ -30,12 +30,15 @@ def run_agent(session_id: str, user_message: str) -> ChatResponse:
     history.append({"role": "user", "content": user_message})
     trace: list[TraceItem] = []
     client = get_client()
-    now = datetime.now(ZoneInfo("Africa/Porto-Novo")).strftime("%Y-%m-%d %H:%M")
+    now = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M")
 
     for _ in range(settings.agent_max_steps):
         completion = client.chat.completions.create(
             model=settings.openai_model,
-            messages=[{"role": "system", "content": SYSTEM_PROMPT.format(now=now)}, *history],
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT.format(now=now, tz=settings.timezone)},
+                *history,
+            ],
             tools=TOOL_SCHEMAS,
             tool_choice="auto",
             timeout=settings.http_timeout_seconds,
@@ -78,28 +81,6 @@ def run_agent(session_id: str, user_message: str) -> ChatResponse:
     history.append({"role": "assistant", "content": reply})
     save_history(session_id, history)
     return _pack(session_id, reply, trace)
-
-
-def run_plain_llm(session_id: str, user_message: str) -> ChatResponse:
-    """Étape 0 : un appel LLM sans outils, pour montrer les hallucinations."""
-    client = get_client()
-    history = load_history(session_id)
-    history.append({"role": "user", "content": user_message})
-    completion = client.chat.completions.create(
-        model=settings.openai_model,
-        messages=[
-            {
-                "role": "system",
-                "content": "Tu es un assistant. Réponds en français. Tu n'as aucun outil.",
-            },
-            *history,
-        ],
-        timeout=settings.http_timeout_seconds,
-    )
-    reply = completion.choices[0].message.content or ""
-    history.append({"role": "assistant", "content": reply})
-    save_history(session_id, history)
-    return ChatResponse(reply=reply, trace=[], saved_offers=[], pending_approvals=[])
 
 
 def _pack(session_id: str, reply: str, trace: list[TraceItem]) -> ChatResponse:
