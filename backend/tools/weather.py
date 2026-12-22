@@ -34,8 +34,8 @@ def get_weather(city: str) -> dict[str, Any]:
             response.raise_for_status()
             payload = response.json()
     except httpx.TimeoutException:
-        return {"ok": False, "error": "délai WeatherAPI dépassé (12 s)"}
-    except httpx.HTTPError as exc:
+        return {"ok": False, "error": f"délai WeatherAPI dépassé ({settings.http_timeout_seconds:g} s)"}
+    except (httpx.HTTPError, ValueError) as exc:
         return {"ok": False, "error": f"erreur WeatherAPI: {exc}"}
 
     location = payload.get("location") or {}

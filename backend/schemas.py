@@ -1,13 +1,31 @@
 """Modèles Pydantic : API HTTP et arguments d'outils."""
 
+from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class ChatRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=80)
     message: str = Field(min_length=1, max_length=8000)
+
+    @field_validator("session_id")
+    @classmethod
+    def valid_session_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned:
+            raise ValueError("session_id invalide")
+        return cleaned
+
+    @field_validator("message")
+    @classmethod
+    def non_blank_message(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("message vide")
+        return cleaned
 
 
 class TraceItem(BaseModel):
@@ -80,6 +98,15 @@ class SaveOfferArgs(BaseModel):
     url: str = Field(min_length=1, max_length=800)
     notes: str = Field(default="", max_length=1000)
 
+    @field_validator("url")
+    @classmethod
+    def must_be_http_url(cls, value: str) -> str:
+        cleaned = value.strip()
+        parsed = urlparse(cleaned)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("URL invalide (http:// ou https:// attendu)")
+        return cleaned
+
 
 class SendEmailArgs(BaseModel):
     to: str = Field(min_length=3, max_length=200)
@@ -89,9 +116,25 @@ class SendEmailArgs(BaseModel):
     @field_validator("to")
     @classmethod
     def must_look_like_email(cls, value: str) -> str:
-        if "@" not in value or "." not in value.split("@")[-1]:
+        cleaned = value.strip()
+        if any(ch in cleaned for ch in ("\r", "\n", " ", "\t")):
             raise ValueError("adresse email invalide")
-        return value.strip()
+        if cleaned.count("@") != 1:
+            raise ValueError("adresse email invalide")
+        local, domain = cleaned.split("@", 1)
+        if not local or not domain or "." not in domain or domain.startswith(".") or domain.endswith("."):
+            raise ValueError("adresse email invalide")
+        return cleaned
+
+    @field_validator("subject")
+    @classmethod
+    def no_header_injection(cls, value: str) -> str:
+        if "\r" in value or "\n" in value:
+            raise ValueError("retour à la ligne interdit dans l'objet")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("objet vide")
+        return cleaned
 
 
 class CalendarEventArgs(BaseModel):
@@ -100,6 +143,12 @@ class CalendarEventArgs(BaseModel):
     duration_minutes: int = Field(ge=5, le=480)
     description: str = Field(default="", max_length=4000)
 
-
-# Conservé pour d'éventuels validateurs d'URL stricts côté tests.
-_HttpUrl = HttpUrl
+    @field_validator("start_iso")
+    @classmethod
+    def must_be_iso_datetime(cls, value: str) -> str:
+        cleaned = value.strip()
+        try:
+            datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("start_iso invalide, attendu ISO-8601") from exc
+        return cleaned

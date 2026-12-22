@@ -11,10 +11,11 @@ from schemas import ApprovalResult, ChatRequest, ChatResponse, HealthResponse, S
 
 app = FastAPI(title="Copilote Opportunités & Agenda", version="1.0.0")
 
+origins = settings.cors_origin_list or ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origin_list or ["*"],
-    allow_credentials=True,
+    allow_origins=origins,
+    allow_credentials="*" not in origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -47,7 +48,7 @@ def confirm_approval(token: str) -> ApprovalResult:
     try:
         return confirm(token)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=str(exc.args[0]) if exc.args else "jeton inconnu") from exc
     except PermissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -59,6 +60,6 @@ def reject_approval(token: str) -> ApprovalResult:
     try:
         return reject(token)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=str(exc.args[0]) if exc.args else "jeton inconnu") from exc
     except PermissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

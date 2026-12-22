@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-TZ = ZoneInfo("Africa/Porto-Novo")
+from config import settings
 
 MOCK_OFFERS: list[dict[str, str]] = [
     {
@@ -46,7 +46,11 @@ def mock_search_offers(query: str, location: str = "", remote_only: bool = False
     offers = list(MOCK_OFFERS)
     blob = f"{query} {location}".lower()
     if remote_only or "remote" in blob:
-        offers = [item for item in offers if "remote" in (item["title"] + item["summary"]).lower() or "télétravail" in item["summary"].lower()]
+        offers = [
+            item
+            for item in offers
+            if "remote" in (item["title"] + item["summary"]).lower() or "télétravail" in item["summary"].lower()
+        ]
         if not offers:
             offers = list(MOCK_OFFERS[:3])
     if location:
@@ -86,7 +90,7 @@ def mock_web_search(query: str) -> dict[str, Any]:
 
 
 def mock_weather(city: str) -> dict[str, Any]:
-    now = datetime.now(TZ)
+    now = datetime.now(ZoneInfo(settings.timezone))
     tomorrow = (now + timedelta(days=1)).date().isoformat()
     city_label = city.strip() or "Cotonou"
     return {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -46,7 +47,7 @@ def execute_calendar_event(
         "start": {"dateTime": start.isoformat(), "timeZone": settings.timezone},
         "end": {"dateTime": end.isoformat(), "timeZone": settings.timezone},
     }
-    calendar_id = settings.google_calendar_id or "primary"
+    calendar_id = quote(settings.google_calendar_id or "primary", safe="")
     try:
         with httpx.Client(timeout=settings.http_timeout_seconds) as client:
             response = client.post(
@@ -57,8 +58,8 @@ def execute_calendar_event(
             response.raise_for_status()
             payload = response.json()
     except httpx.TimeoutException:
-        return {"ok": False, "error": "délai Google Calendar dépassé (12 s)"}
-    except httpx.HTTPError as exc:
+        return {"ok": False, "error": f"délai Google Calendar dépassé ({settings.http_timeout_seconds:g} s)"}
+    except (httpx.HTTPError, ValueError) as exc:
         return {"ok": False, "error": f"erreur Google Calendar: {exc}"}
 
     return {
@@ -86,8 +87,8 @@ def _access_token() -> dict[str, Any]:
             response.raise_for_status()
             payload = response.json()
     except httpx.TimeoutException:
-        return {"ok": False, "error": "délai OAuth Google dépassé (12 s)"}
-    except httpx.HTTPError as exc:
+        return {"ok": False, "error": f"délai OAuth Google dépassé ({settings.http_timeout_seconds:g} s)"}
+    except (httpx.HTTPError, ValueError) as exc:
         return {"ok": False, "error": f"erreur OAuth Google: {exc}"}
 
     access = payload.get("access_token")
