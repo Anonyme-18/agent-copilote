@@ -1,21 +1,29 @@
-import type { Metadata } from "next";
-import { IBM_Plex_Mono, Inter } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Host_Grotesk, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const sans = Inter({
-  variable: "--font-inter",
+const sans = Host_Grotesk({
+  variable: "--font-host-grotesk",
   subsets: ["latin"],
+  display: "swap",
 });
 
-const mono = IBM_Plex_Mono({
-  variable: "--font-ibm-mono",
+const mono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
-  weight: ["400", "500"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Copilote Opportunités & Agenda",
+  title: "Copilote Opportunités & Agenda · TDEV Extended Cotonou",
   description: "Atelier Building AI Agents — copilote de recherche d'offres, météo et agenda.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#141615",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
